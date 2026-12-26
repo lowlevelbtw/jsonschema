@@ -308,11 +308,10 @@ class TestCreateAndExtend(TestCase):
         self.assertTrue(Derived(schema).is_valid(37))
 
 
-class TestValidationErrorMessages(TestCase):
+class CommonErrorMessagesMixin:
     def message_for(self, instance, schema, *args, **kwargs):
-        cls = kwargs.pop("cls", validators._LATEST_VERSION)
-        cls.check_schema(schema)
-        validator = cls(schema, *args, **kwargs)
+        self.Validator.check_schema(schema)
+        validator = self.Validator(schema, *args, **kwargs)
         errors = list(validator.iter_errors(instance))
         self.assertTrue(errors, msg=f"No errors were raised for {instance!r}")
         self.assertEqual(
@@ -335,15 +334,6 @@ class TestValidationErrorMessages(TestCase):
         message = self.message_for(instance=1, schema={"type": list(types)})
         self.assertEqual(message, "1 is not of type 'string', 'object'")
 
-    def test_object_with_named_type_failure(self):
-        schema = {"type": [{"name": "Foo", "minimum": 3}]}
-        message = self.message_for(
-            instance=1,
-            schema=schema,
-            cls=validators.Draft3Validator,
-        )
-        self.assertEqual(message, "1 is not of type 'Foo'")
-
     def test_minimum(self):
         message = self.message_for(instance=1, schema={"minimum": 2})
         self.assertEqual(message, "1 is less than the minimum of 2")
@@ -351,64 +341,6 @@ class TestValidationErrorMessages(TestCase):
     def test_maximum(self):
         message = self.message_for(instance=1, schema={"maximum": 0})
         self.assertEqual(message, "1 is greater than the maximum of 0")
-
-    def test_dependencies_single_element(self):
-        depend, on = "bar", "foo"
-        schema = {"dependencies": {depend: on}}
-        message = self.message_for(
-            instance={"bar": 2},
-            schema=schema,
-            cls=validators.Draft3Validator,
-        )
-        self.assertEqual(message, "'foo' is a dependency of 'bar'")
-
-    def test_object_without_title_type_failure_draft3(self):
-        type = {"type": [{"minimum": 3}]}
-        message = self.message_for(
-            instance=1,
-            schema={"type": [type]},
-            cls=validators.Draft3Validator,
-        )
-        self.assertEqual(
-            message,
-            "1 is not of type {'type': [{'minimum': 3}]}",
-        )
-
-    def test_dependencies_list_draft3(self):
-        depend, on = "bar", "foo"
-        schema = {"dependencies": {depend: [on]}}
-        message = self.message_for(
-            instance={"bar": 2},
-            schema=schema,
-            cls=validators.Draft3Validator,
-        )
-        self.assertEqual(message, "'foo' is a dependency of 'bar'")
-
-    def test_dependencies_list_draft7(self):
-        depend, on = "bar", "foo"
-        schema = {"dependencies": {depend: [on]}}
-        message = self.message_for(
-            instance={"bar": 2},
-            schema=schema,
-            cls=validators.Draft7Validator,
-        )
-        self.assertEqual(message, "'foo' is a dependency of 'bar'")
-
-    def test_additionalItems_single_failure(self):
-        message = self.message_for(
-            instance=[2],
-            schema={"items": [], "additionalItems": False},
-            cls=validators.Draft3Validator,
-        )
-        self.assertIn("(2 was unexpected)", message)
-
-    def test_additionalItems_multiple_failures(self):
-        message = self.message_for(
-            instance=[1, 2, 3],
-            schema={"items": [], "additionalItems": False},
-            cls=validators.Draft3Validator,
-        )
-        self.assertIn("(1, 2, 3 were unexpected)", message)
 
     def test_additionalProperties_single_failure(self):
         additional = "foo"
@@ -427,24 +359,39 @@ class TestValidationErrorMessages(TestCase):
         self.assertIn(repr("bar"), message)
         self.assertIn("were unexpected)", message)
 
-    def test_const(self):
-        schema = {"const": 12}
+    def test_additionalProperties_false_patternProperties(self):
+        schema = {
+            "type": "object",
+            "additionalProperties": False,
+            "patternProperties": {
+                "^abc$": {"type": "string"},
+                "^def$": {"type": "string"},
+            },
+        }
         message = self.message_for(
-            instance={"foo": "bar"},
+            instance={"zebra": 123},
             schema=schema,
-        )
-        self.assertIn("12 was expected", message)
-
-    def test_contains_draft_6(self):
-        schema = {"contains": {"const": 12}}
-        message = self.message_for(
-            instance=[2, {}, []],
-            schema=schema,
-            cls=validators.Draft6Validator,
         )
         self.assertEqual(
             message,
-            "None of [2, {}, []] are valid under the given schema",
+            "{} does not match any of the regexes: {}, {}".format(
+                repr("zebra"),
+                repr("^abc$"),
+                repr("^def$"),
+            ),
+        )
+        message = self.message_for(
+            instance={"zebra": 123, "fish": 456},
+            schema=schema,
+        )
+        self.assertEqual(
+            message,
+            "{}, {} do not match any of the regexes: {}, {}".format(
+                repr("fish"),
+                repr("zebra"),
+                repr("^abc$"),
+                repr("^def$"),
+            ),
         )
 
     def test_invalid_format_default_message(self):
@@ -461,57 +408,6 @@ class TestValidationErrorMessages(TestCase):
         self.assertIn(repr("bla"), message)
         self.assertIn(repr("thing"), message)
         self.assertIn("is not a", message)
-
-    def test_additionalProperties_false_patternProperties(self):
-        schema = {
-            "type": "object",
-            "additionalProperties": False,
-            "patternProperties": {
-                "^abc$": {"type": "string"},
-                "^def$": {"type": "string"},
-            },
-        }
-        message = self.message_for(
-            instance={"zebra": 123},
-            schema=schema,
-            cls=validators.Draft4Validator,
-        )
-        self.assertEqual(
-            message,
-            "{} does not match any of the regexes: {}, {}".format(
-                repr("zebra"),
-                repr("^abc$"),
-                repr("^def$"),
-            ),
-        )
-        message = self.message_for(
-            instance={"zebra": 123, "fish": 456},
-            schema=schema,
-            cls=validators.Draft4Validator,
-        )
-        self.assertEqual(
-            message,
-            "{}, {} do not match any of the regexes: {}, {}".format(
-                repr("fish"),
-                repr("zebra"),
-                repr("^abc$"),
-                repr("^def$"),
-            ),
-        )
-
-    def test_False_schema(self):
-        message = self.message_for(
-            instance="something",
-            schema=False,
-        )
-        self.assertEqual(message, "False schema does not allow 'something'")
-
-    def test_multipleOf(self):
-        message = self.message_for(
-            instance=3,
-            schema={"multipleOf": 2},
-        )
-        self.assertEqual(message, "3 is not a multiple of 2")
 
     def test_minItems(self):
         message = self.message_for(instance=[], schema={"minItems": 2})
@@ -551,6 +447,36 @@ class TestValidationErrorMessages(TestCase):
         message = self.message_for(instance="abc", schema={"maxLength": 0})
         self.assertEqual(message, "'abc' is expected to be empty")
 
+    def test_pattern(self):
+        message = self.message_for(
+            instance="bbb",
+            schema={"pattern": "^a*$"},
+        )
+        self.assertEqual(message, "'bbb' does not match '^a*$'")
+
+    def test_heterogeneous_properties_additionalProperties(self):
+        """
+        Not valid deserialized JSON, but this should not blow up.
+        """
+        schema = {"properties": {"foo": {}}, "additionalProperties": False}
+        message = self.message_for(
+            instance={"foo": {}, "a": "baz", 37: 12},
+            schema=schema,
+        )
+        self.assertEqual(
+            message,
+            "Additional properties are not allowed (37, 'a' were unexpected)",
+        )
+
+
+class Draft4PlusErrorMessagesMixin(CommonErrorMessagesMixin):
+    def test_multipleOf(self):
+        message = self.message_for(
+            instance=3,
+            schema={"multipleOf": 2},
+        )
+        self.assertEqual(message, "3 is not a multiple of 2")
+
     def test_minProperties(self):
         message = self.message_for(instance={}, schema={"minProperties": 2})
         self.assertEqual(message, "{} does not have enough properties")
@@ -576,33 +502,57 @@ class TestValidationErrorMessages(TestCase):
         )
         self.assertEqual(message, "{1: 2} is expected to be empty")
 
-    def test_prefixItems_with_items(self):
+    def test_required(self):
+        message = self.message_for(instance={}, schema={"required": ["foo"]})
+        self.assertEqual(message, "'foo' is a required property")
+
+
+class Draft6PlusErrorMessagesMixin(Draft4PlusErrorMessagesMixin):
+    def test_const(self):
+        schema = {"const": 12}
         message = self.message_for(
-            instance=[1, 2, "foo"],
-            schema={"items": False, "prefixItems": [{}, {}]},
+            instance={"foo": "bar"},
+            schema=schema,
+        )
+        self.assertIn("12 was expected", message)
+
+    def test_False_schema(self):
+        message = self.message_for(
+            instance="something",
+            schema=False,
+        )
+        self.assertEqual(message, "False schema does not allow 'something'")
+
+    def test_exclusiveMinimum(self):
+        message = self.message_for(
+            instance=3,
+            schema={"exclusiveMinimum": 5},
         )
         self.assertEqual(
             message,
-            "Expected at most 2 items but found 1 extra: 'foo'",
+            "3 is less than or equal to the minimum of 5",
         )
 
-    def test_prefixItems_with_multiple_extra_items(self):
-        message = self.message_for(
-            instance=[1, 2, "foo", 5],
-            schema={"items": False, "prefixItems": [{}, {}]},
-        )
+    def test_exclusiveMaximum(self):
+        message = self.message_for(instance=3, schema={"exclusiveMaximum": 2})
         self.assertEqual(
             message,
-            "Expected at most 2 items but found 2 extra: ['foo', 5]",
+            "3 is greater than or equal to the maximum of 2",
         )
 
-    def test_pattern(self):
-        message = self.message_for(
-            instance="bbb",
-            schema={"pattern": "^a*$"},
+    def test_oneOf_matches_none(self):
+        message = self.message_for(instance={}, schema={"oneOf": [False]})
+        self.assertEqual(
+            message,
+            "{} is not valid under any of the given schemas",
         )
-        self.assertEqual(message, "'bbb' does not match '^a*$'")
 
+    def test_oneOf_matches_too_many(self):
+        message = self.message_for(instance={}, schema={"oneOf": [True, True]})
+        self.assertEqual(message, "{} is valid under each of True, True")
+
+
+class Draft201909PlusErrorMessagesMixin(Draft6PlusErrorMessagesMixin):
     def test_does_not_contain(self):
         message = self.message_for(
             instance=[],
@@ -663,27 +613,6 @@ class TestValidationErrorMessages(TestCase):
             "Too many items match the given schema (expected at most 4)",
         )
 
-    def test_exclusiveMinimum(self):
-        message = self.message_for(
-            instance=3,
-            schema={"exclusiveMinimum": 5},
-        )
-        self.assertEqual(
-            message,
-            "3 is less than or equal to the minimum of 5",
-        )
-
-    def test_exclusiveMaximum(self):
-        message = self.message_for(instance=3, schema={"exclusiveMaximum": 2})
-        self.assertEqual(
-            message,
-            "3 is greater than or equal to the maximum of 2",
-        )
-
-    def test_required(self):
-        message = self.message_for(instance={}, schema={"required": ["foo"]})
-        self.assertEqual(message, "'foo' is a required property")
-
     def test_dependentRequired(self):
         message = self.message_for(
             instance={"foo": {}},
@@ -691,21 +620,10 @@ class TestValidationErrorMessages(TestCase):
         )
         self.assertEqual(message, "'bar' is a dependency of 'foo'")
 
-    def test_oneOf_matches_none(self):
-        message = self.message_for(instance={}, schema={"oneOf": [False]})
-        self.assertEqual(
-            message,
-            "{} is not valid under any of the given schemas",
-        )
-
-    def test_oneOf_matches_too_many(self):
-        message = self.message_for(instance={}, schema={"oneOf": [True, True]})
-        self.assertEqual(message, "{} is valid under each of True, True")
-
     def test_unevaluated_items(self):
         schema = {"type": "array", "unevaluatedItems": False}
         message = self.message_for(instance=["foo", "bar"], schema=schema)
-        self.assertIn(
+        self.assertEqual(
             message,
             "Unevaluated items are not allowed ('foo', 'bar' were unexpected)",
         )
@@ -754,6 +672,172 @@ class TestValidationErrorMessages(TestCase):
         message = self.message_for(instance="foo", schema=schema)
         self.assertEqual(message, "'foo' is not of type 'object'")
 
+    def test_heterogeneous_properties_unevaluatedProperties(self):
+        """
+        Not valid deserialized JSON, but this should not blow up.
+        """
+        schema = {"properties": {"foo": {}}, "unevaluatedProperties": False}
+        message = self.message_for(
+            instance={"foo": {}, "a": "baz", 37: 12},
+            schema=schema,
+        )
+        self.assertEqual(
+            message,
+            "Unevaluated properties are not allowed (37, 'a' were unexpected)",
+        )
+
+
+class LegacyAdditionalItemsMessagesMixin:
+    def test_heterogeneous_additionalItems_with_Items(self):
+        schema = {"items": [{}], "additionalItems": False}
+        message = self.message_for(
+            instance=["foo", "bar", 37],
+            schema=schema,
+        )
+        self.assertEqual(
+            message,
+            "Additional items are not allowed ('bar', 37 were unexpected)",
+        )
+
+
+class LegacyDependencyMessagesMixin:
+    def test_dependencies_list(self):
+        depend, on = "bar", "foo"
+        schema = {"dependencies": {depend: [on]}}
+        message = self.message_for(
+            instance={"bar": 2},
+            schema=schema,
+        )
+        self.assertEqual(message, "'foo' is a dependency of 'bar'")
+
+
+class LegacyContainsMessagesMixin:
+    def test_contains_no_match(self):
+        schema = {"contains": {"const": 12}}
+        message = self.message_for(
+            instance=[2, {}, []],
+            schema=schema,
+        )
+        self.assertEqual(
+            message,
+            "None of [2, {}, []] are valid under the given schema",
+        )
+
+
+class TestDraft3ValidationErrorMessages(
+    LegacyAdditionalItemsMessagesMixin,
+    LegacyDependencyMessagesMixin,
+    CommonErrorMessagesMixin,
+    TestCase,
+):
+    Validator = validators.Draft3Validator
+
+    def test_object_with_named_type_failure(self):
+        schema = {"type": [{"name": "Foo", "minimum": 3}]}
+        message = self.message_for(
+            instance=1,
+            schema=schema,
+        )
+        self.assertEqual(message, "1 is not of type 'Foo'")
+
+    def test_dependencies_single_element(self):
+        depend, on = "bar", "foo"
+        schema = {"dependencies": {depend: on}}
+        message = self.message_for(
+            instance={"bar": 2},
+            schema=schema,
+        )
+        self.assertEqual(message, "'foo' is a dependency of 'bar'")
+
+    def test_object_without_title_type_failure_draft3(self):
+        type = {"type": [{"minimum": 3}]}
+        message = self.message_for(
+            instance=1,
+            schema={"type": [type]},
+        )
+        self.assertEqual(
+            message,
+            "1 is not of type {'type': [{'minimum': 3}]}",
+        )
+
+    def test_additionalItems_single_failure(self):
+        message = self.message_for(
+            instance=[2],
+            schema={"items": [], "additionalItems": False},
+        )
+        self.assertIn("(2 was unexpected)", message)
+
+    def test_additionalItems_multiple_failures(self):
+        message = self.message_for(
+            instance=[1, 2, 3],
+            schema={"items": [], "additionalItems": False},
+        )
+        self.assertIn("(1, 2, 3 were unexpected)", message)
+
+
+class TestDraft4ValidationErrorMessages(
+    LegacyAdditionalItemsMessagesMixin,
+    LegacyDependencyMessagesMixin,
+    Draft4PlusErrorMessagesMixin,
+    TestCase,
+):
+    Validator = validators.Draft4Validator
+
+
+class TestDraft6ValidationErrorMessages(
+    LegacyAdditionalItemsMessagesMixin,
+    LegacyDependencyMessagesMixin,
+    LegacyContainsMessagesMixin,
+    Draft6PlusErrorMessagesMixin,
+    TestCase,
+):
+    Validator = validators.Draft6Validator
+
+
+class TestDraft7ValidationErrorMessages(
+    LegacyAdditionalItemsMessagesMixin,
+    LegacyDependencyMessagesMixin,
+    LegacyContainsMessagesMixin,
+    Draft6PlusErrorMessagesMixin,
+    TestCase,
+):
+    Validator = validators.Draft7Validator
+
+
+class TestDraft201909ValidationErrorMessages(
+    LegacyAdditionalItemsMessagesMixin,
+    Draft201909PlusErrorMessagesMixin,
+    TestCase,
+):
+    Validator = validators.Draft201909Validator
+
+
+class TestDraft202012ValidationErrorMessages(
+    Draft201909PlusErrorMessagesMixin,
+    TestCase,
+):
+    Validator = validators.Draft202012Validator
+
+    def test_prefixItems_with_items(self):
+        message = self.message_for(
+            instance=[1, 2, "foo"],
+            schema={"items": False, "prefixItems": [{}, {}]},
+        )
+        self.assertEqual(
+            message,
+            "Expected at most 2 items but found 1 extra: 'foo'",
+        )
+
+    def test_prefixItems_with_multiple_extra_items(self):
+        message = self.message_for(
+            instance=[1, 2, "foo", 5],
+            schema={"items": False, "prefixItems": [{}, {}]},
+        )
+        self.assertEqual(
+            message,
+            "Expected at most 2 items but found 2 extra: ['foo', 5]",
+        )
+
     def test_single_item(self):
         schema = {"prefixItems": [{}], "items": False}
         message = self.message_for(
@@ -763,18 +847,6 @@ class TestValidationErrorMessages(TestCase):
         self.assertEqual(
             message,
             "Expected at most 1 item but found 2 extra: ['bar', 'baz']",
-        )
-
-    def test_heterogeneous_additionalItems_with_Items(self):
-        schema = {"items": [{}], "additionalItems": False}
-        message = self.message_for(
-            instance=["foo", "bar", 37],
-            schema=schema,
-            cls=validators.Draft7Validator,
-        )
-        self.assertEqual(
-            message,
-            "Additional items are not allowed ('bar', 37 were unexpected)",
         )
 
     def test_heterogeneous_items_prefixItems(self):
@@ -797,34 +869,6 @@ class TestValidationErrorMessages(TestCase):
         self.assertEqual(
             message,
             "Unevaluated items are not allowed ('bar', 37 were unexpected)",
-        )
-
-    def test_heterogeneous_properties_additionalProperties(self):
-        """
-        Not valid deserialized JSON, but this should not blow up.
-        """
-        schema = {"properties": {"foo": {}}, "additionalProperties": False}
-        message = self.message_for(
-            instance={"foo": {}, "a": "baz", 37: 12},
-            schema=schema,
-        )
-        self.assertEqual(
-            message,
-            "Additional properties are not allowed (37, 'a' were unexpected)",
-        )
-
-    def test_heterogeneous_properties_unevaluatedProperties(self):
-        """
-        Not valid deserialized JSON, but this should not blow up.
-        """
-        schema = {"properties": {"foo": {}}, "unevaluatedProperties": False}
-        message = self.message_for(
-            instance={"foo": {}, "a": "baz", 37: 12},
-            schema=schema,
-        )
-        self.assertEqual(
-            message,
-            "Unevaluated properties are not allowed (37, 'a' were unexpected)",
         )
 
 
